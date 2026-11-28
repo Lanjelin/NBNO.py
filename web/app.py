@@ -236,7 +236,8 @@ def make_pdf(dirname):
                 # honor GUI toggle for including cover as first page
                 if include_cover:
                     book.set_include_cover(True)
-                book.make_pdf()
+                if not book.make_pdf():
+                    raise RuntimeError("PDF generation failed; OCR was not started.")
                 # always run ocrmypdf to compress (and OCR if enabled)
                 pdf_path = os.path.join(download_dir, dirname, 'pdf', f"{dirname}.pdf")
                 # build ocrmypdf command exactly from user-provided flags
@@ -247,7 +248,9 @@ def make_pdf(dirname):
                 proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                 for line in proc.stdout:
                     log(line.strip())
-                proc.wait()
+                returncode = proc.wait()
+                if returncode != 0:
+                    raise subprocess.CalledProcessError(returncode, cmd)
             except Exception:
                 log("Error while building PDF:")
                 log(traceback.format_exc())

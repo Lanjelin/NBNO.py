@@ -104,6 +104,39 @@ class PdfJobLockTests(unittest.TestCase):
                 self.assertIn('event: done\ndata: {}\n\n', frames)
                 self.assert_next_job_succeeds()
 
+    def test_streaming_failed_pdf_skips_ocr_and_preserves_previous_pdf(self):
+        pdf = self.root / 'digibok_123' / 'pdf' / 'digibok_123.pdf'
+        pdf.parent.mkdir()
+        pdf.write_bytes(b'previous PDF')
+        with patch.object(self.book, 'make_pdf', return_value=False), \
+                patch.object(web.subprocess, 'Popen') as start_ocr:
+            response = self.client.get('/make_pdf/digibok_123?stream=1', buffered=True)
+        self.assertEqual(response.status_code, 200)
+        frames = response.get_data(as_text=True)
+        self.assertIn('PDF generation failed; OCR was not started.', frames)
+        self.assertIn('event: done\ndata: {}\n\n', frames)
+        start_ocr.assert_not_called()
+        self.assertEqual(pdf.read_bytes(), b'previous PDF')
+        log = (self.root / 'logs' / 'pdf_ocr.log').read_text()
+        self.assertIn('PDF generation failed; OCR was not started.', log)
+        self.assert_next_job_succeeds()
+
+    def test_streaming_nonzero_ocr_exit_is_logged_and_releases_lock(self):
+        process = Mock()
+        process.stdout = ['OCR processing failed\n']
+        process.wait.return_value = 6
+        with patch.object(web.subprocess, 'Popen', return_value=process):
+            response = self.client.get('/make_pdf/digibok_123?stream=1', buffered=True)
+        self.assertEqual(response.status_code, 200)
+        frames = response.get_data(as_text=True)
+        self.assertIn('OCR processing failed', frames)
+        self.assertIn('CalledProcessError', frames)
+        self.assertIn('non-zero exit status 6', frames)
+        self.assertIn('event: done\ndata: {}\n\n', frames)
+        log = (self.root / 'logs' / 'pdf_ocr.log').read_text()
+        self.assertIn('non-zero exit status 6', log)
+        self.assert_next_job_succeeds()
+
     def start_blocked_job(self):
         entered = threading.Event()
 
